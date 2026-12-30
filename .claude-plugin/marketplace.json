@@ -8,8 +8,8 @@
     {
       "name": "pii-guard",
       "displayName": "PII Guard",
-      "description": "Blocks prompts containing credentials or personal data before they reach the model.",
-      "version": "0.2.0",
+      "description": "Blocks prompts containing client names, personal data or credentials before they reach the model.",
+      "version": "0.3.0",
       "source": "./"
     }
   ]
