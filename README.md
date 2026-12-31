@@ -2,14 +2,14 @@
 
 [![selftest](https://github.com/milkywebboy/claude-pii-guard/actions/workflows/test.yml/badge.svg)](https://github.com/milkywebboy/claude-pii-guard/actions/workflows/test.yml)
 
-**Claude Code に送る前に、顧客情報・個人情報・認証情報をローカルで止めるプラグイン。**
+**Claude Code と Codex に送る前に、顧客情報・個人情報・認証情報をローカルで止めるプラグイン。**
 
 コーディングエージェントに打つプロンプトは、そのままリモートのモデルに送られます。
 顧客名の入った議事録、貼り付けた顧客一覧の CSV、担当者の連絡先、スタックトレースに混ざった本番トークン。
 一度 Enter を押したら取り消せません。
 
 PII Guard は `UserPromptSubmit` フックとして動き、**送信前に**プロンプトを検査して止めます。
-ネットワーク通信なし、外部依存なし、テレメトリなし。Python 標準ライブラリだけの 1 ファイルです。
+ネットワーク通信なし、外部依存なし、テレメトリなし。Python 標準ライブラリだけで動きます。
 
 ```
 🛑 個人情報・機密情報の可能性があるため、Claude への送信を止めました（PII Guard）
@@ -31,6 +31,10 @@ PII Guard は `UserPromptSubmit` フックとして動き、**送信前に**プ�
 
 ## インストール
 
+ここでは 1 人で使う場合の手順を説明します。組織の全員に配る場合は [チームで配る](#チームで配る) を見てください。
+
+### Claude Code で使う
+
 ```bash
 claude plugin marketplace add milkywebboy/claude-pii-guard
 claude plugin install pii-guard@claude-pii-guard
@@ -47,26 +51,58 @@ claude -p "連絡先は 090-1234-5678 です"
 
 `🛑 個人情報・機密情報の可能性があるため、Claude への送信を止めました` と出れば成功です。
 
-**このあと必ず [顧客名を登録する](#顧客名を登録する) に進んでください。** 実際の顧客名は、登録するまで守られません。
-
-すでに入れている場合の更新:
+更新するとき:
 
 ```bash
 claude plugin marketplace update claude-pii-guard
 claude plugin update pii-guard@claude-pii-guard
 ```
 
+### Codex で使う
+
+```bash
+codex plugin marketplace add milkywebboy/claude-pii-guard
+codex plugin add pii-guard@claude-pii-guard
+```
+
+続けて `codex` を起動すると「Hooks need review」と表示されるので、**2. Trust all and continue** を選びます
+（デスクトップアプリでは、入力欄の **Review hooks** から承認します）。
+**承認するまで検査は動かず、プロンプトはそのまま送られます。**
+
+効いているかの確認:
+
+```bash
+codex exec --skip-git-repo-check "連絡先は 090-1234-5678 です"
+```
+
+`hook: UserPromptSubmit Blocked` と出れば成功です。
+
+更新するとき:
+
+```bash
+codex plugin marketplace upgrade claude-pii-guard
+```
+
+更新したあとは、もう一度 `codex` を起動して承認してください。承認するまでは、すべてのプロンプトが止まります。
+
+設定と顧客名の辞書は、Claude Code と共通です。どちらかで登録すれば両方で効きます。
+
+### このあと必ず
+
+[顧客名を登録する](#顧客名を登録する) に進んでください。**実際の顧客名は、登録するまで守られません。**
+
 ### 動作環境
 
-- **Claude Code v2.1.30 以降**（`UserPromptSubmit` フック対応版）
-- **Python 3.8 以降**（macOS と多くの Linux には標準で入っています）
-- macOS / Linux で検証済み。Windows は未検証です（`python3` の解決とクリップボード連携が未確認）
+- **Claude Code v2.1.30 以降**、または **Codex CLI 0.157 以降**（0.157.0 と 0.180.0 で確認）
+- **Python 3.8 以降**（macOS と多くの Linux には標準で入っています）。見つからないときは、検査できないので送信を止めます
+- Windows は、実機では未検証です。Codex では PowerShell から起動するところまでを CI で確かめています
 
 ### インストールする前に
 
 これは**あなたが打つ全てのプロンプトを読むフック**です。他人の作ったそういうものを、中身を見ずに入れるべきではありません。
 
-[`scripts/pii_guard.py`](scripts/pii_guard.py) がその全てです。依存ゼロの 1 ファイル、約 2,800 行（うち約 220 行は苗字などの語の一覧）。
+[`scripts/pii_guard.py`](scripts/pii_guard.py) がその全てです。依存ゼロの 1 ファイル、約 2,900 行（うち約 220 行は苗字などの語の一覧）。
+[`scripts/run.sh`](scripts/run.sh) は、使える Python を探してこれを起動するだけです。
 ネットワーク通信は一切ありません（`import` に `urllib` も `requests` も `socket` もないことを確認できます）。
 
 ## 検出するもの
@@ -122,7 +158,7 @@ claude plugin update pii-guard@claude-pii-guard
 
 ```bash
 python3 scripts/pii_guard.py --selftest   # 230 ケース（検出 114 / 誤検知 75 / 顧客辞書 24 / 許可設定 5 / 独自ルール 12）
-python3 -m unittest discover tests        # フックを実際に起動して、必ず止まることを確かめる 18 件
+python3 -m unittest discover tests        # フックを実際に起動して、必ず止まることを確かめる 48 件
 ```
 
 ## 顧客名を登録する
@@ -135,10 +171,16 @@ python3 -m unittest discover tests        # フックを実際に起動して、
 ### 1. 顧客一覧を取り込む
 
 Notion・Salesforce・kintone・Excel などから顧客一覧を CSV で書き出し、**ターミナルで自分で**実行します
-（Claude に頼むと、顧客一覧を Claude に読ませることになります）。
+（Claude や Codex に頼むと、顧客一覧を AI に読ませることになります）。
 
 ```bash
 python3 ~/.claude/plugins/marketplaces/claude-pii-guard/scripts/pii_guard.py --import-clients ~/Downloads/clients.csv
+```
+
+Codex だけに入れている場合は、こちらです。
+
+```bash
+python3 ~/.codex/plugins/cache/claude-pii-guard/pii-guard/*/scripts/pii_guard.py --import-clients ~/Downloads/clients.csv
 ```
 
 ```
@@ -154,9 +196,10 @@ python3 ~/.claude/plugins/marketplaces/claude-pii-guard/scripts/pii_guard.py --i
 - 画面に出るのは件数と列名だけです。名前は表示しません
 - 顧客が増えたら、もう一度実行してください。重複は登録されず、手で直した行もそのまま残ります
 
-### 2. Claude に辞書を読ませない
+### 2. AI に辞書を読ませない
 
 辞書は顧客名簿そのものです。Claude Code が読めないように、`~/.claude/settings.json` に追加してください。
+どちらも 2 つ目のパスは、止めた本文の退避先です。
 
 ```json
 {
@@ -169,7 +212,25 @@ python3 ~/.claude/plugins/marketplaces/claude-pii-guard/scripts/pii_guard.py --i
 }
 ```
 
-2 行目は、止めた本文の退避先です。
+Codex では `~/.codex/config.toml` に追加します。`default_permissions` の行は、ファイルの先頭に書いてください。
+
+```toml
+default_permissions = "guarded"
+
+[permissions.guarded]
+extends = ":workspace"
+
+[permissions.guarded.filesystem]
+"~/.claude/pii-guard" = "deny"
+"~/.codex/plugins/data/pii-guard-claude-pii-guard" = "deny"
+```
+
+Codex は、止めた本文も入力履歴（`~/.codex/history.jsonl`）に残します。残したくないときは、これも追加してください。
+
+```toml
+[history]
+persistence = "none"
+```
 
 ### 3. 自社名と自分の名前を許可する
 
@@ -205,7 +266,52 @@ python3 ~/.claude/plugins/marketplaces/claude-pii-guard/scripts/pii_guard.py --i
 
 ### チームで配る
 
-辞書を**公開リポジトリに入れないでください**。社内の共有フォルダか非公開リポジトリに置き、各自の `~/.claude/pii-guard.config.json` からフォルダを指します。
+辞書を**公開リポジトリに入れないでください**。配り方は 2 つあります。
+
+#### 組織のプラグインとして配る
+
+Claude（Team / Enterprise）と ChatGPT（Business / Enterprise）では、辞書を同梱した社内版を管理画面から全員に配れます。
+同じ ZIP を両方に使えます。
+
+1. このリポジトリをコピーし、辞書（`clients.txt` など）を `dictionaries/` に置く。
+   `config.default.json` には `"dictionaries": ["dictionaries"]` と、自社名の `allow_names` を書く
+2. `.claude-plugin/plugin.json`、`.claude-plugin/marketplace.json`（2 か所）、`.codex-plugin/plugin.json` の `name` を、
+   すべて `pii-guard-mycompany` のような別の名前にする。公開版と同じ名前だと、公開版を入れている人には社内の辞書が効かないことがある
+3. ZIP にして、管理画面からアップロードする
+   - **Claude**: [Plugins & skills](https://claude.ai/admin-settings/skills) に追加し、**Required** にする
+   - **ChatGPT**: Admin console の **Plugins → Add → Upload plugin** で追加し、Installation policy を **Installed** にする
+4. 辞書を直したら、2 つの `plugin.json` の `version` を上げてアップロードし直す。番号が同じだと、直した辞書が届かない
+
+**Codex を使う人は、最初に一度だけ `~/.codex/config.toml` の末尾に次の 2 行を書き足してください。**
+
+```toml
+[plugins."pii-guard-mycompany@workspace-directory"]
+enabled = true
+```
+
+この 2 行がないと、Codex は起動するたびにサーバーから一覧を受け取り終えるまで検査を始めません。
+起動した直後のプロンプトと `codex exec` は、**検査されずに送られます**。
+会社のリポジトリの `.codex/config.toml` に書いてコミットしておけば、そのリポジトリを Codex で信頼した全員に効きます。
+「Hooks need review」と表示された場合は、**Trust all and continue** を選んでください。
+
+辞書と退避先は、次の場所です。[AI に読ませない設定](#2-ai-に辞書を読ませない)も合わせて変えてください。
+
+| | 辞書 | 退避先 |
+|---|---|---|
+| Claude Code | `~/.claude/plugins/**/dictionaries/**` | `~/.claude/plugins/data/pii-guard-mycompany-*/**` |
+| Codex | `~/.codex/plugins/cache/workspace-directory/pii-guard-mycompany` | `~/.codex/plugins/data/pii-guard-mycompany-workspace-directory` |
+
+ChatGPT に辞書を置きたくない場合は、Claude にだけ配り、Codex には各自が入れます。
+上の 2 行は不要です。最初に `codex` を起動したときに承認すれば、そのあと Claude Code が受け取った新しい辞書は Codex でもそのまま使われます。
+
+```bash
+codex plugin marketplace add ~/.claude/plugins/synced/*/pii-guard-mycompany
+codex plugin add pii-guard-mycompany@pii-guard-mycompany
+```
+
+#### 共有フォルダから読む
+
+社内の共有フォルダか非公開リポジトリに辞書を置き、各自の `~/.claude/pii-guard.config.json` からフォルダを指します。
 
 ```json
 {"dictionaries": ["~/CompanyShare/pii-dictionaries"]}
@@ -219,7 +325,7 @@ python3 ~/.claude/plugins/marketplaces/claude-pii-guard/scripts/pii_guard.py --i
 
 1. `config.default.json`（プラグイン同梱）
 2. `~/.claude/pii-guard.config.json`（個人設定）
-3. `$CLAUDE_PROJECT_DIR/.claude/pii-guard.json`（リポジトリ設定・コミット可）
+3. リポジトリの `.claude/pii-guard.json`（リポジトリ設定・コミット可）
 
 ```json
 {
@@ -235,7 +341,7 @@ python3 ~/.claude/plugins/marketplaces/claude-pii-guard/scripts/pii_guard.py --i
 }
 ```
 
-`rules` の値は、`block`（送信を止める。すべてのルールの既定）、`warn`（送信し、Claude に注意喚起する）、`off`（無効）のどれかです。
+`rules` の値は、`block`（送信を止める。すべてのルールの既定）、`warn`（送信し、AI に注意喚起する）、`off`（無効）のどれかです。
 ルールの `id` と今の設定は `--rules` で確認できます。JSON にコメントは書けません。設定に誤りがあるときは、送信のたびに画面で知らせます。
 
 `rules` はルールごとに上書きされ、`custom_rules`・`allow_names`・`dictionaries` は層をまたいで足し算されます。
@@ -322,37 +428,41 @@ python3 scripts/pii_guard.py --rules
 
 ```
 プロンプト入力 → UserPromptSubmit フック → pii_guard.py（ローカル）
-                                              ├─ 検出なし → exit 0 → Claude へ送信
-                                              ├─ warn    → exit 0 + Claude に注意喚起
+                                              ├─ 検出なし → exit 0 → Claude / Codex へ送信
+                                              ├─ warn    → exit 0 + AI に注意喚起
                                               └─ block   → exit 2 → 送信されない
                                                             ├ 元の本文を 0600 で退避
                                                             └ マスク済み本文をクリップボードへ
 ```
 
-Claude Code の `UserPromptSubmit` はプロンプト本文の書き換え（`updatedInput`）に対応していないため、
+`UserPromptSubmit` フックはプロンプト本文の書き換え（`updatedInput`）に対応していないため、
 **ブロック + マスク済み本文をクリップボードに置く**という形で「書き換えて送り直す」を実現しています。
 
 止めた本文は、その後のやり取りにも含まれません。
 
 ## 限界（正直に）
 
-- 対象は**入力したプロンプトのみ**です（貼り付けた長文は含みます）。`@ファイル名` で添付したファイル、Claude が読むファイル、
-  MCP などのツールが取得したデータ、画像、Web 版 claude.ai は対象外です。
+- 対象は**入力したプロンプトのみ**です（貼り付けた長文は含みます）。`@ファイル名` で添付したファイル、AI が読むファイル、
+  MCP などのツールが取得したデータ、画像は対象外です。
+- claude.ai と ChatGPT の通常のチャット、クラウドで動く Codex のタスクでは動きません。
+- Codex では、利用者が `/hooks` で検査を止められます。止められないようにするには、管理者が各 PC に
+  [管理用の設定](https://developers.openai.com/codex/enterprise/managed-configuration)を配る必要があります。
 - **登録していない会社名**は、法人格・敬称・見出しなどの手がかりがあるときだけ見つけられます。「ヒバリの見積を直して」は登録しないと止まりません。
 - **氏名**は、珍しい苗字や名前だと「氏名:」や「様」などの手がかりが必要です。
   「田中さん」のような苗字だけの呼び方は、社内の同僚と区別できないため止めません。
 - 病歴、人事評価、金額、未公開の計画といった**自由記述の機微情報**は検出できません。
 - 機密表示のある文書は、名前や番号を隠しても中身は機密のままです。送ってよいかは人が判断してください。
-- スクリプト自体がエラーになった場合や、30 秒で検査が終わらなかった場合は、作業を止めないよう **fail-open**（通過）です。
+- スクリプト自体がエラーになった場合や、30 秒で検査が終わらなかった場合、Claude Code では作業を止めないよう **fail-open**（通過）です。
   1MB の貼り付けでも数秒で終わるので、ふだん時間切れになることはありません。
   エラーのときも止めたい場合は、`pii_guard.py` の末尾の `sys.exit(1)` を `sys.exit(2)` に変えてください。
+  Codex 0.173 以降では、どちらの場合も送信を止めます。
   検出器や辞書の一部だけが失敗したときは、残りの検査を続け、できなかった検査を画面で知らせます。
 
 **最後の砦ではなく、うっかり防止です。**
 
 ## ロードマップ
 
-- `PreToolUse` フックで、Claude が読み込むファイルの中身も検査する
+- `PreToolUse` フックで、AI が読み込むファイルの中身も検査する
 - 英語圏の PII（SSN、UK NIN、IBAN）対応
 
 ## License

@@ -17,13 +17,14 @@ import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "scripts", "pii_guard.py")
+LAUNCHER = os.path.join(ROOT, "scripts", "run.sh")
 PHONE = "連絡先は 090-1234-5678 です"
 
 # 本物の xclip と同じく、標準入力を読んだあとも裏に残り、標準出力を開いたままにする
 FAKE_CLIPBOARD = '#!/bin/sh\ncat > "$HOME/clipboard.txt"\n(sleep 20) &\n'
 
 
-class HookTest(unittest.TestCase):
+class Case(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
@@ -53,6 +54,8 @@ class HookTest(unittest.TestCase):
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
         return p.returncode, p.stdout.decode("utf-8"), p.stderr.decode("utf-8")
 
+
+class HookTest(Case):
     def prompt(self, text, **env):
         return self.run_script(stdin=json.dumps({"prompt": text}, ensure_ascii=False).encode("utf-8"), **env)
 
@@ -168,6 +171,143 @@ class HookTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn("タスク", out + err)
         self.assertFalse(os.path.exists(os.path.join(self.dictionaries, "clients.txt")))
+
+
+class CodexTest(HookTest):
+    """上のすべてを Codex の呼び出し方でも確かめる。turn_id が付き、CLAUDE_PROJECT_DIR は付かない"""
+
+    def prompt(self, text, cwd=None, **env):
+        payload = {"hook_event_name": "UserPromptSubmit", "turn_id": "t1", "cwd": cwd or self.home, "prompt": text}
+        return self.run_script(stdin=json.dumps(payload, ensure_ascii=False).encode("utf-8"), **env)
+
+    def test_message_names_codex(self):
+        _, _, err = self.prompt(PHONE)
+        self.assertIn("Codex への送信を止めました", err)
+        self.assertNotIn("Claude への", err)
+        self.assertNotIn("入力欄に残った", err)  # Codex は止めたあとに入力欄を空にする
+
+    def test_repository_settings_from_a_subfolder(self):
+        self.write("repo/.claude/pii-guard.json", '{"rules": {"phone": "off"}}')
+        self.write("repo/.git/HEAD", "")
+        self.write("repo/src/a.py", "")
+        self.assertEqual(self.prompt(PHONE, cwd=os.path.join(self.home, "repo", "src"))[0], 0)
+        self.assertEqual(self.prompt(PHONE)[0], 2)
+
+    def company_copy(self, folder, version, client):
+        """組織で配っている形のプラグイン（設定と辞書を同梱）"""
+        root = os.path.join(folder, "company-guard")
+        self.write(os.path.join(root, ".claude-plugin", "plugin.json"),
+                   json.dumps({"name": "company-guard", "version": version}))
+        self.write(os.path.join(root, "config.default.json"), '{"dictionaries": ["dictionaries"]}')
+        self.write(os.path.join(root, "dictionaries", "clients.txt"), client)
+        return os.path.join(self.home, root)
+
+    def test_newer_company_copy_from_claude_is_used(self):
+        mine = self.company_copy("codex", "0.4.9", "ヒバリ証券")
+        synced = os.path.join(".claude", "plugins", "synced", "org_user")
+        self.company_copy(synced, "0.4.10", "ヒバリ証券\nモグラ印刷")
+        self.assertEqual(self.prompt("モグラ印刷の件", CLAUDE_PLUGIN_ROOT=mine)[0], 2)
+        self.company_copy(synced, "0.4.8", "カクウペイ")  # 古いほうは使わない
+        self.assertEqual(self.prompt("カクウペイの件", CLAUDE_PLUGIN_ROOT=mine)[0], 0)
+        self.assertEqual(self.prompt("ヒバリ証券の件", CLAUDE_PLUGIN_ROOT=mine)[0], 2)
+
+
+class LauncherTest(Case):
+    """hooks.json が起動する run.sh。検査を始められないときも、送信は必ず止める"""
+
+    def launch(self, python):
+        shutil.rmtree(self.bin)
+        os.mkdir(self.bin)
+        for name, body in python.items():
+            self.write(os.path.join("bin", name), "#!/bin/sh\n" + body)
+            os.chmod(os.path.join(self.bin, name), 0o755)
+        p = subprocess.run(["/bin/sh", LAUNCHER], input=json.dumps({"prompt": PHONE}).encode("utf-8"),
+                           env={"HOME": self.home, "PATH": self.bin, "LANG": "C.UTF-8"},
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+        return p.returncode, p.stderr.decode("utf-8")
+
+    def test_finds_a_usable_python(self):
+        code, err = self.launch({"python3": "exit 1\n", "python": 'exec "{}" "$@"\n'.format(sys.executable)})
+        self.assertEqual(code, 2)
+        self.assertIn("電話番号", err)
+
+    def test_no_python_blocks(self):
+        code, err = self.launch({})
+        self.assertEqual(code, 2)
+        self.assertIn("Python 3.8 以降が見つからず", err)
+
+
+POWERSHELL = shutil.which("powershell") or shutil.which("pwsh")
+
+
+@unittest.skipUnless(POWERSHELL, "PowerShell がない")
+class WindowsTest(unittest.TestCase):
+    """Windows の Codex は、フックの commandWindows を powershell.exe -NoProfile -Command で起動する"""
+
+    def setUp(self):
+        self.home = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+
+    def launch(self, text, **env):
+        with open(os.path.join(ROOT, "hooks", "codex.json"), encoding="utf-8") as f:
+            command = json.load(f)["hooks"]["UserPromptSubmit"][0]["hooks"][0]["commandWindows"]
+        payload = {"hook_event_name": "UserPromptSubmit", "turn_id": "t1", "cwd": self.home, "prompt": text}
+        p = subprocess.run([POWERSHELL, "-NoProfile", "-Command", command],
+                           input=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                           env=dict(os.environ, HOME=self.home, USERPROFILE=self.home, PLUGIN_ROOT=ROOT, **env),
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        return p.returncode, p.stdout.decode("utf-8"), p.stderr.decode("utf-8")
+
+    def test_blocks_and_explains_in_japanese(self):
+        code, _, err = self.launch(PHONE + "😀")  # Windows の既定の文字コードでは書けない文字
+        self.assertEqual(code, 2, err)
+        self.assertTrue(err.startswith("🛑 個人情報・機密情報の可能性があるため、Codex への送信を止めました"), err)
+        self.assertIn("元の本文の退避先", err)
+
+    def test_passes_an_ordinary_prompt(self):
+        code, out, err = self.launch("この関数を短くして")
+        self.assertEqual((code, out), (0, ""), err)
+
+    def test_warning_stays_readable(self):
+        os.mkdir(os.path.join(self.home, ".claude"))
+        with open(os.path.join(self.home, ".claude", "pii-guard.config.json"), "w") as f:
+            f.write('{"rules": {"phone": "warn"}}')
+        code, out, err = self.launch(PHONE)
+        self.assertEqual(code, 0, err)
+        self.assertIn("電話番号", json.loads(out)["systemMessage"])
+
+    def test_no_python_blocks(self):
+        code, _, err = self.launch(PHONE, PATH=self.home)
+        self.assertEqual(code, 2, err)
+        self.assertIn("Python 3.8 or later was not found", err)
+
+    @unittest.skipUnless(os.name == "nt", "Windows のクリップボードがない")
+    def test_masked_copy_is_not_garbled(self):
+        self.launch(PHONE)
+        script = "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Clipboard"
+        shown = subprocess.run([POWERSHELL, "-NoProfile", "-Command", script], stdout=subprocess.PIPE, timeout=60)
+        self.assertEqual(shown.stdout.decode("utf-8").strip(), "連絡先は [電話番号を削除] です")
+
+
+class PackageTest(unittest.TestCase):
+    def load(self, *path):
+        with open(os.path.join(ROOT, *path), encoding="utf-8") as f:
+            return json.load(f)
+
+    def test_versions_match(self):
+        # 版番号が変わらないと、更新しても利用者に届かない
+        claude, codex = self.load(".claude-plugin", "plugin.json"), self.load(".codex-plugin", "plugin.json")
+        shown = subprocess.run([sys.executable, SCRIPT, "--version"], stdout=subprocess.PIPE).stdout.decode().split()[-1]
+        listed = self.load(".claude-plugin", "marketplace.json")["plugins"][0]
+        self.assertEqual({claude["version"], codex["version"], listed["version"]}, {shown})
+        self.assertEqual({claude["name"], listed["name"]}, {codex["name"]})
+
+    def test_hooks_stop_when_screening_cannot_run(self):
+        for path, variable in (("hooks.json", "CLAUDE_PLUGIN_ROOT"), ("codex.json", "PLUGIN_ROOT")):
+            hook = self.load("hooks", path)["hooks"]["UserPromptSubmit"][0]["hooks"][0]
+            self.assertEqual(hook["command"], 'sh "${%s}/scripts/run.sh"' % variable)
+        self.assertEqual(hook["onFailure"], "block")
+        self.assertEqual(self.load(".codex-plugin", "plugin.json")["hooks"], "./hooks/codex.json")
 
 
 if __name__ == "__main__":

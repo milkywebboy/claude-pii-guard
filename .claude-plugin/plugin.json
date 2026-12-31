@@ -1,7 +1,7 @@
 {
   "name": "pii-guard",
   "displayName": "PII Guard",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Blocks prompts containing client names, personal data or credentials before they are sent to the model. Runs entirely on your machine.",
   "author": {
     "name": "milkywebboy",

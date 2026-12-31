@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-PII Guard - a UserPromptSubmit hook for Claude Code.
+PII Guard - a UserPromptSubmit hook for Claude Code and OpenAI Codex.
 
 Scans the prompt locally before it is sent to the model and blocks it when it
 contains credentials, personal data or client names. Nothing leaves the
 machine: no network calls, no telemetry, no dependencies beyond the standard
 library.
 
-Claude Code's UserPromptSubmit event cannot rewrite the prompt (updatedInput is
+Neither tool lets a UserPromptSubmit hook rewrite the prompt (updatedInput is
 not supported there), so a detection blocks the turn instead. The original text
 is saved locally for recovery and a masked copy is placed on the clipboard so
 the user can paste it straight back.
@@ -22,6 +22,7 @@ Usage (one-off):     python3 pii_guard.py --scan "text to check"
 Usage (clients):     python3 pii_guard.py --import-clients clients.csv
 """
 
+import glob
 import json
 import os
 import platform
@@ -33,7 +34,7 @@ import unicodedata
 from bisect import bisect_right
 from itertools import accumulate
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 HOME = os.path.expanduser("~")
 PLUGIN_ROOT = os.environ.get(
     "CLAUDE_PLUGIN_ROOT", os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -170,11 +171,48 @@ def _merge(base, overlay):
     return out
 
 
-def config_paths():
+def newest_root():
+    """Codex で、設定と辞書を読むフォルダー
+
+    Codex に自分で入れたプラグインは、入れ直して承認し直すまで古いまま残る。
+    Claude Code が組織から受け取った同じ名前のプラグインのほうが新しければ、そちらの設定と辞書を使う。
+    顧客が増えても、各自が Codex に入れ直さなくて済むようにするため。
+    """
+    def manifest(root):
+        with open(os.path.join(root, ".claude-plugin", "plugin.json"), encoding="utf-8") as f:
+            found = json.load(f)
+        return found["name"], [int(n) for n in re.findall("[0-9]+", found["version"])]
+
+    root = PLUGIN_ROOT
+    try:
+        name, version = manifest(root)
+        for path in glob.glob(os.path.join(glob.escape(HOME), ".claude", "plugins", "synced", "*", glob.escape(name))):
+            found = manifest(path)[1]
+            if found > version:
+                root, version = path, found
+    except (IOError, OSError, ValueError, KeyError, TypeError):
+        pass  # 読めないコピーは使わず、自分のフォルダーを使う
+    return root
+
+
+def repository_root(path):
+    """path を含むリポジトリの一番上。リポジトリの外なら path のまま"""
+    here = path = os.path.abspath(path)
+    while not os.path.exists(os.path.join(here, ".git")):
+        parent = os.path.dirname(here)
+        if parent == here:
+            return path
+        here = parent
+    return here
+
+
+def config_paths(codex_cwd=None):
     """Lowest precedence first."""
-    paths = [os.path.join(PLUGIN_ROOT, "config.default.json"),
+    root, project = PLUGIN_ROOT, os.environ.get("CLAUDE_PROJECT_DIR")
+    if codex_cwd:  # Codex は CLAUDE_PROJECT_DIR を渡さない
+        root, project = newest_root(), repository_root(codex_cwd)
+    paths = [os.path.join(root, "config.default.json"),
              os.path.join(HOME, ".claude", "pii-guard.config.json")]
-    project = os.environ.get("CLAUDE_PROJECT_DIR")
     if project:
         paths.append(os.path.join(project, ".claude", "pii-guard.json"))
     override = os.environ.get("PII_GUARD_CONFIG")
@@ -213,10 +251,10 @@ def _repair(overlay, path):
             rules[rule] = "block"
 
 
-def load_config():
+def load_config(codex_cwd=None):
     cfg = json.loads(json.dumps(BUILTIN_CONFIG))
     del CONFIG_PROBLEMS[:]
-    for path in config_paths():
+    for path in config_paths(codex_cwd):
         try:
             with open(path, "r", encoding="utf-8") as f:
                 overlay = json.load(f)
@@ -1825,6 +1863,7 @@ def index_dictionaries(dictionaries, allowed=()):
     """先頭 2 文字 → ([長さ（長い順）], {たたんだ名前: (ルール, 会社の番号, 文脈が要るか, 1 語の英字か)})"""
     index = {}
     for d in dictionaries:
+        source = d.get("path") or d["id"]  # clients.txt が 2 か所にあっても、別の会社に同じ番号を付けない
         for number, aliases in enumerate(d["entries"]):
             keys = [(fold(name), weak, name) for name, weak in aliases]
             if any(key in allowed for key, _, _ in keys):
@@ -1833,7 +1872,7 @@ def index_dictionaries(dictionaries, allowed=()):
                 terms = index.setdefault(key[:2], {})
                 if key not in terms or (terms[key][2] and not weak):
                     solid = re.match(r"[!-~]+$", name) is not None and not re.search(r"[\s.\-_]", name)
-                    terms[key] = (d["id"], (d["id"], number), weak, solid)
+                    terms[key] = (d["id"], (source, number), weak, solid)
     return dict((head, (sorted(set(map(len, terms)), reverse=True), terms)) for head, terms in index.items())
 
 
@@ -2251,8 +2290,9 @@ def run_import(argv):
             "（うち {} 件は短い名前や一般的な語なので、文脈があるときだけ止めます）".format(weak) if weak else ""))
     print("保存先: {}".format(output.replace(HOME, "~")))
     print("\n次の 2 つも済ませてください:"
-          "\n  1. Claude が辞書を読めないようにする。~/.claude/settings.json に追加:"
+          "\n  1. AI が辞書を読めないようにする。~/.claude/settings.json に追加:"
           "\n     {\"permissions\": {\"deny\": [\"Read(~/.claude/pii-guard/**)\"]}}"
+          "\n     Codex を使う場合は、README の「AI に辞書を読ませない」にある設定も追加"
           "\n  2. 読み込み元のファイルは顧客名簿そのものです。不要になったら削除する")
     return 1 if failed else 0
 
@@ -2486,7 +2526,7 @@ def save_original(text, cfg):
                 os.remove(p)
         path = os.path.join(STORE_DIR, time.strftime("%Y%m%d-%H%M%S") + ".txt")
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(text)
         return path
     except (IOError, OSError):
@@ -2525,7 +2565,7 @@ def to_clipboard(text, cfg):
     except (IOError, OSError):
         return False
     try:
-        p.communicate(text.encode("utf-8"), timeout=3)
+        p.communicate(text.encode("utf-16-le" if cmd == ["clip"] else "utf-8"), timeout=3)
         return p.returncode == 0
     except subprocess.TimeoutExpired:
         p.kill()
@@ -2538,15 +2578,15 @@ def to_clipboard(text, cfg):
 _PASTED = re.compile(r"</?pasted_content\b[^>\n]*>\n?")
 
 
-def block_message(text, blocking, findings, cfg, problems=()):
+def block_message(text, blocking, findings, cfg, problems=(), host="Claude"):
     counts, samples = {}, {}
     for start, end, rule in blocking:
         counts[rule] = counts.get(rule, 0) + 1
         samples.setdefault(rule, hint(text[start:end]))
 
     ja = lang() == "ja"
-    lines = ["🛑 個人情報・機密情報の可能性があるため、Claude への送信を止めました（PII Guard）" if ja
-             else "🛑 Blocked before sending to Claude: possible sensitive data (PII Guard)", ""]
+    lines = [("🛑 個人情報・機密情報の可能性があるため、{} への送信を止めました（PII Guard）" if ja
+              else "🛑 Blocked before sending to {}: possible sensitive data (PII Guard)").format(host), ""]
     for rule in sorted(counts, key=lambda r: -counts[r]):
         lines.append("  ・{}: {}{}  {}: {}".format(
             label(rule), counts[rule], "件" if ja else "", "例" if ja else "e.g.", samples[rule]))
@@ -2558,8 +2598,13 @@ def block_message(text, blocking, findings, cfg, problems=()):
     if any(rule != "confidential" for _, _, rule in findings):
         masked = _PASTED.sub("", mask(text, findings)).strip("\n")
         if to_clipboard(masked, cfg):
-            lines.append("マスク済みの本文をクリップボードにコピーしました。入力欄に残った元の本文を消してから、貼り直してください" if ja
-                         else "A masked copy is on your clipboard - clear the input, paste it back and resend.")
+            # Codex は止めたあとに入力欄を空にする。Claude Code は元の本文を残す。
+            if host == "Codex":
+                lines.append("マスク済みの本文をクリップボードにコピーしました。貼り付けて送り直してください" if ja
+                             else "A masked copy is on your clipboard - paste it and resend.")
+            else:
+                lines.append("マスク済みの本文をクリップボードにコピーしました。入力欄に残った元の本文を消してから、貼り直してください" if ja
+                             else "A masked copy is on your clipboard - clear the input, paste it back and resend.")
     path = save_original(text, cfg)
     if path:
         lines.append(("元の本文の退避先: " if ja else "Original saved to: ") + path.replace(HOME, "~"))
@@ -2589,10 +2634,6 @@ def warn_message(warning):
 # -------------------------------------------------------------------- main
 
 def run_hook():
-    # 端末の文字コード（cp932 など）に左右されないようにする。読み書きで落ちると素通しになる。
-    for stream in (sys.stdin, sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
     raw = sys.stdin.read()
     try:
         payload = json.loads(raw) if raw.strip() else {}
@@ -2603,7 +2644,8 @@ def run_hook():
         return 0
     text = text.encode("utf-8", "replace").decode("utf-8")  # 壊れた絵文字（片割れのサロゲート）は保存できない
 
-    cfg = load_config()
+    codex = "turn_id" in payload  # 渡してくるのは Codex だけ
+    cfg = load_config((payload.get("cwd") or os.getcwd()) if codex else None)
     if not cfg.get("enabled", True):
         return 0
     marker = cfg.get("bypass_marker", "#pii-ok")
@@ -2628,17 +2670,15 @@ def run_hook():
             # 守れていないことに気づけるように、利用者にだけ知らせる
             out["systemMessage"] = "\n".join(x for x in (out.get("systemMessage"), incomplete_warning(problems)) if x)
         if out:
-            print(json.dumps(out, ensure_ascii=False))
+            print(json.dumps(out))  # 日本語は \u 形式で出す。Windows の PowerShell を通ると文字化けするため
         return 0
 
     try:
-        message = block_message(text, blocking, findings, cfg, problems)
+        message = block_message(text, blocking, findings, cfg, problems, "Codex" if codex else "Claude")
     except Exception as exc:  # 案内文を作れなくても、送信は必ず止める
         message = "🛑 PII Guard: {} ({})".format(
             ", ".join(sorted(set(label(r) for _, _, r in blocking))), exc.__class__.__name__)
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
-                                             "blockReason": message}},
-                     ensure_ascii=False))
+    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "blockReason": message}}))
     sys.stderr.write(message + "\n")
     return 2
 
@@ -2775,6 +2815,10 @@ def run_test_rule(pattern, sample):
 
 
 def main(argv):
+    # 端末の文字コード（cp932 など）に左右されないようにする。読み書きで落ちると素通しになる。
+    for stream in (sys.stdin, sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     if "--version" in argv:
         print("pii-guard " + VERSION)
         return 0

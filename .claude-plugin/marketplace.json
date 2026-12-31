@@ -1,6 +1,6 @@
 {
   "name": "claude-pii-guard",
-  "description": "Local, auditable PII/secret screening for Claude Code prompts.",
+  "description": "Local, auditable PII/secret screening for Claude Code and Codex prompts.",
   "owner": {
     "name": "milkywebboy"
   },
@@ -9,7 +9,7 @@
       "name": "pii-guard",
       "displayName": "PII Guard",
       "description": "Blocks prompts containing client names, personal data or credentials before they reach the model.",
-      "version": "0.3.0",
+      "version": "0.4.0",
       "source": "./"
     }
   ]
