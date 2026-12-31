@@ -2,10 +2,17 @@ name: selftest
 on: [push, pull_request]
 jobs:
   selftest:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # ubuntu-latest (26.04) has no Python 3.9, the oldest version we test here
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.9"
       - run: python3 scripts/pii_guard.py --selftest
+      - run: python3 -m unittest discover tests
+  windows:  # Codex on Windows starts the hook through PowerShell
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python scripts/pii_guard.py --selftest
+      - run: python -m unittest -v tests.test_hook.WindowsTest

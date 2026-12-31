@@ -1,3 +1,11 @@
 __pycache__/
 *.pyc
 .DS_Store
+
+# 顧客名簿は、辞書も書き出した CSV もコミットしない
+clients*.txt
+contacts*.txt
+dictionaries/
+*.csv
+*.tsv
+*.zip

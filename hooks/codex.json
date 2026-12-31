@@ -1,0 +1,18 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "sh \"${PLUGIN_ROOT}/scripts/run.sh\"",
+            "commandWindows": "foreach ($p in 'py', 'python', 'python3') { if (Get-Command $p -ErrorAction SilentlyContinue) { & $p -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>$null; if ($LASTEXITCODE -eq 0) { & $p \"$env:PLUGIN_ROOT/scripts/pii_guard.py\"; exit $LASTEXITCODE } } }; [Console]::Error.WriteLine('PII Guard: Python 3.8 or later was not found, so this prompt was not sent. Install Python and resend.'); exit 2",
+            "timeout": 30,
+            "onFailure": "block",
+            "statusMessage": "Screening prompt for sensitive data..."
+          }
+        ]
+      }
+    ]
+  }
+}

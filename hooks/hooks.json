@@ -5,8 +5,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/pii_guard.py\"",
-            "timeout": 10,
+            "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/run.sh\"",
+            "timeout": 30,
+            "onFailure": "block",
             "statusMessage": "Screening prompt for sensitive data..."
           }
         ]
