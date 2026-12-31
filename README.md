@@ -4,6 +4,10 @@
 
 **Claude Code と Codex に送る前に、顧客情報・個人情報・認証情報をローカルで止めるプラグイン。**
 
+[動作デモ](https://dev.milkywebboy.chatgpt.site/pii-guard/?lang=ja#demo) · [Codex に導入](https://dev.milkywebboy.chatgpt.site/pii-guard/?lang=ja&client=codex#install) · [Claude Code に導入](https://dev.milkywebboy.chatgpt.site/pii-guard/?lang=ja&client=claude#install) · [English guide](docs/en.md) · [リリース](https://github.com/milkywebboy/pii-guard-jp/releases)
+
+[![メール、電話番号、郵便番号を端末内で検出し、該当箇所を隠す仕組みのイメージ](assets/prompt-check.png)](https://dev.milkywebboy.chatgpt.site/pii-guard/?lang=ja#demo)
+
 コーディングエージェントに打つプロンプトは、そのままリモートのモデルに送られます。
 顧客名の入った議事録、貼り付けた顧客一覧の CSV、担当者の連絡先、スタックトレースに混ざった本番トークン。
 一度 Enter を押したら取り消せません。
@@ -472,6 +476,13 @@ python3 scripts/pii_guard.py --rules
   検出器や辞書の一部だけが失敗したときは、残りの検査を続け、できなかった検査を画面で知らせます。
 
 **最後の砦ではなく、うっかり防止です。**
+
+## 開発記録
+
+- [Codex と Claude Code で、送信が止まることを確かめる](https://dev.milkywebboy.chatgpt.site/notes/guard-hooks) — 初回承認と更新後の違い、検査に失敗した場合の挙動を 5 件のテストで確認します。
+- [顧客名の表記が違っても、同じ番号で隠せるか](https://dev.milkywebboy.chatgpt.site/notes/guard-clients) — 2 社を比較する見積依頼で、社名の表記ゆれと略称を試します。
+
+[更新を購読する（Atom）](https://github.com/milkywebboy/pii-guard-jp/releases.atom) · [不具合を報告する](https://github.com/milkywebboy/pii-guard-jp/issues)（実際の顧客名や認証情報は載せないでください）
 
 ## ロードマップ
 
