@@ -2,7 +2,7 @@ name: selftest
 on: [push, pull_request]
 jobs:
   selftest:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # ubuntu-latest (26.04) has no Python 3.9, the oldest version we test here
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
