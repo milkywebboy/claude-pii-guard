@@ -19,7 +19,7 @@ PII Guard は `UserPromptSubmit` フックとして動き、**送信前に**プ�
   ・メールアドレス: 1件  例: k.t********.jp
 
 マスク済みの本文をクリップボードにコピーしました。入力欄に残った元の本文を消してから、貼り直してください
-元の本文の退避先: ~/.claude/plugins/data/pii-guard-claude-pii-guard/blocked/20260922-200812.txt
+元の本文の退避先: ~/.claude/plugins/data/pii-guard-milkywebboy/blocked/20260922-200812.txt
 意図的に送る場合は、本文のどこかに #pii-ok を書いて再送してください
 ```
 
@@ -37,7 +37,7 @@ PII Guard は `UserPromptSubmit` フックとして動き、**送信前に**プ�
 
 ```bash
 claude plugin marketplace add milkywebboy/claude-pii-guard
-claude plugin install pii-guard@claude-pii-guard
+claude plugin install pii-guard@milkywebboy
 ```
 
 対話セッション内からは `/plugin marketplace add milkywebboy/claude-pii-guard` でも同じです。
@@ -54,15 +54,25 @@ claude -p "連絡先は 090-1234-5678 です"
 更新するとき:
 
 ```bash
-claude plugin marketplace update claude-pii-guard
-claude plugin update pii-guard@claude-pii-guard
+claude plugin marketplace update milkywebboy
+claude plugin update pii-guard@milkywebboy
 ```
+
+**以前の名前（`pii-guard@claude-pii-guard`）で入れた人へ**: そのままでも検査は動きますが、この README のコマンドとパスは新しい名前で書いています。
+**先に古いほうを外して**から、上の手順で入れ直してください。顧客名の辞書と個人の設定は残ります。
+
+```bash
+claude plugin marketplace remove claude-pii-guard
+```
+
+Claude Code は、`pii-guard` という名前のプラグインを 2 つ入れると、片方しか動かしません（一覧では両方とも有効と表示されます）。
+別の作者の `pii-guard` を入れている場合も、先に外してください。
 
 ### Codex で使う
 
 ```bash
 codex plugin marketplace add milkywebboy/claude-pii-guard
-codex plugin add pii-guard@claude-pii-guard
+codex plugin add pii-guard@milkywebboy
 ```
 
 続けて `codex` を起動すると「Hooks need review」と表示されるので、**2. Trust all and continue** を選びます
@@ -80,7 +90,7 @@ codex exec --skip-git-repo-check "連絡先は 090-1234-5678 です"
 更新するとき:
 
 ```bash
-codex plugin marketplace upgrade claude-pii-guard
+codex plugin marketplace upgrade milkywebboy
 ```
 
 更新したあとは、もう一度 `codex` を起動して承認してください。承認するまでは、すべてのプロンプトが止まります。
@@ -158,7 +168,7 @@ codex plugin marketplace upgrade claude-pii-guard
 
 ```bash
 python3 scripts/pii_guard.py --selftest   # 238 ケース（検出 115 / 誤検知 75 / 顧客辞書 24 / 許可設定 12 / 独自ルール 12）
-python3 -m unittest discover tests        # フックを実際に起動して、必ず止まることを確かめる 50 件
+python3 -m unittest discover tests        # フックを実際に起動して、必ず止まることを確かめる 51 件
 ```
 
 ## 顧客名を登録する
@@ -174,13 +184,13 @@ Notion・Salesforce・kintone・Excel などから顧客一覧を CSV で書き�
 （Claude や Codex に頼むと、顧客一覧を AI に読ませることになります）。
 
 ```bash
-python3 ~/.claude/plugins/marketplaces/claude-pii-guard/scripts/pii_guard.py --import-clients ~/Downloads/clients.csv
+python3 ~/.claude/plugins/marketplaces/milkywebboy/scripts/pii_guard.py --import-clients ~/Downloads/clients.csv
 ```
 
 Codex だけに入れている場合は、こちらです。
 
 ```bash
-python3 ~/.codex/plugins/cache/claude-pii-guard/pii-guard/*/scripts/pii_guard.py --import-clients ~/Downloads/clients.csv
+python3 ~/.codex/plugins/cache/milkywebboy/pii-guard/*/scripts/pii_guard.py --import-clients ~/Downloads/clients.csv
 ```
 
 ```
@@ -206,7 +216,7 @@ python3 ~/.codex/plugins/cache/claude-pii-guard/pii-guard/*/scripts/pii_guard.py
   "permissions": {
     "deny": [
       "Read(~/.claude/pii-guard/**)",
-      "Read(~/.claude/plugins/data/pii-guard-claude-pii-guard/**)"
+      "Read(~/.claude/plugins/data/pii-guard-*/**)"
     ]
   }
 }
@@ -222,7 +232,7 @@ extends = ":workspace"
 
 [permissions.guarded.filesystem]
 "~/.claude/pii-guard" = "deny"
-"~/.codex/plugins/data/pii-guard-claude-pii-guard" = "deny"
+"~/.codex/plugins/data/pii-guard-milkywebboy" = "deny"
 ```
 
 Codex は、止めた本文も入力履歴（`~/.codex/history.jsonl`）に残します。残したくないときは、これも追加してください。

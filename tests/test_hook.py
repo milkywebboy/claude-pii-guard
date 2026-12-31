@@ -310,6 +310,16 @@ class PackageTest(unittest.TestCase):
         self.assertEqual({claude["version"], codex["version"], listed["version"]}, {shown})
         self.assertEqual({claude["name"], listed["name"]}, {codex["name"]})
 
+    def test_readme_uses_the_marketplace_name(self):
+        # 退避先のパスには配布元の名前が入る。README とずれると、止めた本文を AI から隠せない
+        market = self.load(".claude-plugin", "marketplace.json")["name"]
+        with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
+            readme = f.read()
+        for text in ("claude plugin install pii-guard@%s", "claude plugin update pii-guard@%s", "codex plugin add pii-guard@%s",
+                     "~/.claude/plugins/marketplaces/%s/", "~/.codex/plugins/cache/%s/pii-guard/", "~/.codex/plugins/data/pii-guard-%s\""):
+            self.assertIn(text % market, readme)
+        self.assertNotRegex(market, "^(claude|anthropic|codex|openai)-")   # 公式のものと紛らわしい名前にしない
+
     def test_hooks_stop_when_screening_cannot_run(self):
         for path, variable in (("hooks.json", "CLAUDE_PLUGIN_ROOT"), ("codex.json", "PLUGIN_ROOT")):
             hook = self.load("hooks", path)["hooks"]["UserPromptSubmit"][0]["hooks"][0]
