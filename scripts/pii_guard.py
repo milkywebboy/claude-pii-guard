@@ -1114,7 +1114,7 @@ def _org_before(text, end):
     """「架空商事の高橋様」「架空商事 営業部 高橋様」の、社名にあたる部分"""
     m = re.search(
         "(?:([" + NM + "]{3,24}|[A-Z][A-Za-z0-9&.\\-]{2,24}))"
-        "(?: ?の ?| )(?:[" + NM + "]{1,10}(?:部|課|室|係|局|グループ|チーム|支店|支社|本部|担当)(?: ?の ?| ?)){0,2}"
+        "(?: ?の ?| )(?:[" + NM + "]{1,10}(?:部|課|室|係|局|グループ|チーム|支店|支社|営業所|事業所|オフィス|本部|担当)(?: ?の ?| ?)){0,2}"
         "(?:" + TITLES + r" ?)?\Z", text[max(0, end - 60):end])
     if not m or _NOT_ORG.search(m.group(1)) or _is_field_word(m.group(1)):
         return None
@@ -1541,6 +1541,11 @@ _KANA_NAME_AFTER = re.compile(  # 「名義 ホリウチ ケンジ」。区切�
     r"(?:名義人?|氏名|お名前|(?:氏名)?(?:カナ|フリガナ|ふりがな)|契約者名?|担当者名?) {1,3}([ァ-ヴー]{2,8} [ァ-ヴー]{2,8})(?![ァ-ヴー])")
 
 
+# 「取引先: 架空商事、カクウペイ」の 2 社目から。ひらがなを含む値は文の続きとみなす
+_NEXT_COMPANY = re.compile(
+    r" ?[、,/] ?(?!" + _CORP_EN + r"(?![A-Za-z]))([A-Z][A-Za-z0-9&'.\-]+(?: [A-Z][A-Za-z0-9&'.\-]*){0,3}|[" + NM + r"]{2,30})(?=[\s、,/。(]|$)")
+
+
 def detect_labels(text):
     found = [(m.start(1), m.end(1), "person") for m in _KANA_NAME_AFTER.finditer(text)
              if not (_is_field_word(m.group(1)) or _NOT_SAMA_KANA.search(m.group(1)))]
@@ -1554,6 +1559,11 @@ def detect_labels(text):
                 found.append((start, start + n, "person"))
             elif company_value(value):
                 found.append((start, start + len(value), "company"))
+                after = _NEXT_COMPANY.match(text, start + len(value))
+                while after:
+                    if company_value(after.group(1)) and re.search("[" + KT + "]{3}|[A-Z]|" + _ORG_END.pattern, after.group(1)):
+                        found.append((after.start(1), after.end(1), "company"))
+                    after = _NEXT_COMPANY.match(text, after.end())
             continue
         n = person_prefix(value, 2 if m.group("p2") else 1 if m.group("p1") else 0)
         if n:
@@ -1780,17 +1790,21 @@ def core_key(name):
 
 
 def dictionary_files(cfg):
-    """[(ルール id, パス)] と、設定に書かれているのに見つからないパス"""
-    files, missing = [], []
+    """[(ルール id, パス)] と、設定に書かれているのに使えないものの [(パス, 理由)]"""
+    files, unusable = [], []
     for i, path in enumerate([DICT_DIR] + list(cfg.get("dictionaries") or [])):
-        if os.path.isdir(path):
+        if os.path.isfile(path):
+            files.append((os.path.splitext(os.path.basename(path))[0], path))
+            continue
+        try:
             names = sorted(n for n in os.listdir(path) if n.endswith(".txt") and not n.startswith("."))
             files += [(n[:-4], os.path.join(path, n)) for n in names]
-        elif os.path.isfile(path):
-            files.append((os.path.splitext(os.path.basename(path))[0], path))
-        elif i:
-            missing.append(path)
-    return files, missing
+        except (FileNotFoundError, NotADirectoryError):
+            if i:  # 標準の置き場所は、辞書を作るまでないのがふつう
+                unusable.append((path, "見つかりません" if lang() == "ja" else "not found"))
+        except (OSError, ValueError) as exc:  # 権限がないなど。ここで落ちると、辞書以外の検査まで止まる
+            unusable.append((path, exc.__class__.__name__))
+    return files, unusable
 
 
 def read_text(path):
@@ -1831,20 +1845,20 @@ def parse_dictionary(text):
 
 def load_dictionaries(cfg):
     """辞書を読み、[{"id", "path", "entries"}] と読めなかったものの説明を返す"""
-    dictionaries, problems = [], []
-    files, missing = dictionary_files(cfg)
-    problems += [("顧客辞書 {}（見つかりません）" if lang() == "ja" else "dictionary {} (not found)").format(p) for p in missing]
+    dictionaries = []
+    files, unusable = dictionary_files(cfg)
     for rule, path in files:
         try:
             title, entries = parse_dictionary(read_text(path))
         except (IOError, OSError, ValueError) as exc:
             # 1 つの辞書が壊れていても、ほかの検査は続ける
-            problems.append(("顧客辞書 {}（{}）" if lang() == "ja" else "dictionary {} ({})").format(path, exc.__class__.__name__))
+            unusable.append((path, exc.__class__.__name__))
             continue
         if title or rule not in LABELS:
             CUSTOM_LABELS[rule] = title or rule
         dictionaries.append({"id": rule, "path": path, "entries": entries})
-    return dictionaries, problems
+    shown = "顧客辞書 {}（{}）" if lang() == "ja" else "dictionary {} ({})"
+    return dictionaries, [shown.format(path, why) for path, why in unusable]
 
 
 def allowed_names(cfg, dictionaries):
@@ -1857,6 +1871,53 @@ def allowed_names(cfg, dictionaries):
             if keys & allowed:
                 allowed |= keys
     return allowed
+
+
+# allow_names の名前（カクウテック）の前後に付いた語から、同じ会社の話か、別の会社の名前（カクウテック商事）かを見分ける
+_REGION = ("(?:[東西南北中全]日本|日本|東京|横浜|名古屋|京都|大阪|神戸|広島|福岡|札幌|仙台|北海道|東北|関東|首都圏|北陸|信越|東海|中部|近畿|関西|中国"
+           "|四国|北九州|九州|沖縄)")
+_UNITS = re.compile(  # 末尾に付いた支社、部署、役職
+    "(?: *(?:" + _REGION + "?(?:本社|支社|支店|本店|営業所|事業所|オフィス)|(?:営業|総務|経理|人事|法務|開発|技術|企画|購買|製造|広報|採用|情報システム|システム"
+    "|管理|マーケティング)(?:本部|部門?|課|室|係|グループ|チーム|担当)|担当|代表|" + TITLES + "))+$")
+_SAME_HEAD = re.compile("(?:" + "|".join(sorted(LEAD_WORDS)) + r"|(?i:at|dear|the|from|to|for|by|with|in|on|of|about|and|or|our|hi|hello|why|contact|join)(?![A-Za-z])| )*\Z")
+_SAME_TAIL = re.compile(
+    r"^社$|^の|(?:チーム|メンバー|スタッフ|オフィス|センター|ビル|サイト|ページ|ブログ|ニュース|リリース|ポリシー|ガイド(?:ライン)?|マニュアル|ルール|レポート"
+    r"|アカウント|チャンネル|FAQ|LINE|ロゴ|バナー|ポスター|パンフレット|ブック|スライド|テンプレート|カレンダー|セミナー|ウェビナー|イベント|キャンペーン"
+    r"|プロジェクト|インターン(?:シップ)?|エンジニア|デザイナー|ビジョン|ミッション|バリュー|(?<=[" + KJ + r"])グループ"
+    r"|(?i:(?<![A-Za-z])(?:team|office|members?|staff|blog|website|site|page|policy|guidelines?|logo|hq|headquarters|careers?)))$")
+# 漢字は会社らしい語だけ、カタカナと英字は _SAME_TAIL 以外のすべてを、別の会社とみなす
+_OTHER_TAIL = re.compile(
+    "(?:" + _ORG_WORD + "|" + _REGION + "|販売|貿易|通商|総研|総業|商工|信託|警備|保障|製[鋼鉄紙粉糖]|海運|牧場|(?<![本支全当自同会])社|(?<![本支])店"
+    "|(?<![住場箇業張])所|[工興産鉱]業所|[園院館組堂屋]|[" + KT + "A-Za-z0-9ぁ-ん])$"
+    "|^(?:企画|開発|技術|技術開発|情報|製造|教育|人材|広告|投資|福祉|介護|医療|農業|環境|電子|化成)$"
+    "|^(?:商事|物産|商会|商店|工業|興業|産業|製作所|製薬|製菓|電機|電工|銀行|証券|損保|地所|建設|不動産|ホールディングス|パートナーズ|ソリューションズ|システムズ"
+    "|テクノロジーズ?|フーズ|キャピタル|ジャパン|インターナショナル|コーポレーション|インダストリーズ?|コンサルタンツ|ロジスティクス)|[、,/&]")
+
+
+def same_company(raw, after, allowed):
+    """raw が allow_names の会社そのものか、それに部署や文書の名前が付いただけか
+
+    「カクウテック」を許しても、名前を含むだけの別の会社（カクウテックサービス、日本カクウテック）は許さない。
+    after は raw の続き。社名の範囲は部署名の手前で切れているので、つなげて読む（福岡 + 支社）。
+    """
+    key = core_key(raw)
+    if key in allowed:
+        return True
+    for name in allowed:
+        if len(name) < 3 or name not in key:
+            continue
+        folded = Folded(raw)
+        at = folded.text.find(name)
+        head, tail = raw[:folded.origin(at)], raw[folded.origin(at + len(name) - 1) + 1:]
+        tail = re.sub(r"(?:,? +|,)(?:" + _CORP_EN + r"|Co\.?)$", "", CORP_RE.sub("", tail))
+        cut = _CO_CUT.match(after)
+        if cut and re.search("[社店部課室]$|グループ$", cut.group(0)):
+            tail += cut.group(0)
+        tail = _UNITS.sub("", tail).strip(" 　.・:：-()（）「」")
+        other = _OTHER_TAIL.search(tail)
+        if _SAME_HEAD.match(CORP_RE.sub("", head)) and (not other or (other.end() == len(tail) and _SAME_TAIL.search(tail))):
+            return True
+    return False
 
 
 def index_dictionaries(dictionaries, allowed=()):
@@ -2401,6 +2462,20 @@ def apply_policy(text, found, cfg, allowed=()):
     passed = set()  # 許可されたメールアドレスの開始位置
     allowed_before = tuple(a + x for a in allowed for x in ("", "の"))
 
+    def after_own_company(start):
+        """「自社の高橋です」「株式会社自社 営業部の高橋です」の高橋か"""
+        org = _org_before(text, start)
+        if org:
+            return same_company(text[org[0]:org[1]], text[org[1]:start].lstrip(), allowed)
+        before = text[max(0, start - 40):start]
+        folded = Folded(before)
+        for name in allowed_before:
+            if folded.text.endswith(name):
+                head = before[:folded.origin(len(folded.text) - len(name))]
+                # 「日本カクウテックの高橋」は別の会社の人
+                return re.search("(?:^|[^" + NM + "]|" + _CORP + "|" + "|".join(LEAD_WORDS) + ")$", head) is not None
+        return False
+
     def rank(hit):
         start, end, rule = hit
         order = SPECIFICITY.index(rule) if rule in SPECIFICITY else -1  # -1: 独自ルールや独自の辞書
@@ -2414,9 +2489,9 @@ def apply_policy(text, found, cfg, allowed=()):
                 return True
         if not allowed:
             return False
-        key = core_key(text[start:end])
-        return (any(key == a or (len(a) > 2 and a in key) for a in allowed)
-                or (rule == "person" and fold(text[max(0, start - 40):start]).endswith(allowed_before)))
+        if rule == "person":
+            return core_key(text[start:end]) in allowed or after_own_company(start)
+        return same_company(text[start:end], text[end:end + 12], allowed)
 
     for start, end, rule in found:
         if rule == "email" and any(a.search(text[start:end]) for a in allows):

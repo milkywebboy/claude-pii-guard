@@ -157,8 +157,8 @@ codex plugin marketplace upgrade claude-pii-guard
 開発者がテストカード番号やフリーダイヤルを貼るのは正当な作業です。それを止めるツールは現場で使われません。
 
 ```bash
-python3 scripts/pii_guard.py --selftest   # 230 ケース（検出 114 / 誤検知 75 / 顧客辞書 24 / 許可設定 5 / 独自ルール 12）
-python3 -m unittest discover tests        # フックを実際に起動して、必ず止まることを確かめる 48 件
+python3 scripts/pii_guard.py --selftest   # 238 ケース（検出 115 / 誤検知 75 / 顧客辞書 24 / 許可設定 12 / 独自ルール 12）
+python3 -m unittest discover tests        # フックを実際に起動して、必ず止まることを確かめる 50 件
 ```
 
 ## 顧客名を登録する
@@ -242,6 +242,9 @@ persistence = "none"
   "allow_patterns": ["@kakuutech\\.example$"]
 }
 ```
+
+通すのは、その名前と、部署や文書の名前が続くもの（カクウテック福岡支社、カクウテック就業規則）です。
+名前を含むだけの別の会社（カクウテックサービス）は止まります。自社の話なのに止まるときは、その書き方も `allow_names` に足してください。
 
 顧客の案件のリポジトリでは、その顧客の名前がコードにもパスにも出てきます。
 そのリポジトリの `.claude/pii-guard.json` で、その顧客の名前だけを `allow_names` に入れてください。ほかの顧客名は止まったままです。

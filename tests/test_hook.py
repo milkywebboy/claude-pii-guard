@@ -139,6 +139,14 @@ class HookTest(Case):
         self.assertEqual(code, 0)
         self.assertIn("nowhere", json.loads(out)["systemMessage"])
 
+    @unittest.skipIf(not hasattr(os, "geteuid") or os.geteuid() == 0, "root は権限のないフォルダーも開ける")
+    def test_unreadable_dictionary_folder_does_not_stop_other_checks(self):
+        os.makedirs(self.dictionaries)
+        os.chmod(self.dictionaries, 0)
+        self.addCleanup(os.chmod, self.dictionaries, 0o700)
+        self.assertEqual(self.prompt(PHONE)[0], 2)
+        self.assertIn("dictionaries", json.loads(self.prompt("こんにちは")[1])["systemMessage"])
+
     # --- 顧客辞書
 
     def test_import_then_block(self):
