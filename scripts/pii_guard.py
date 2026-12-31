@@ -2697,6 +2697,16 @@ def incomplete_warning(problems):
              else "[PII Guard] Some checks did not run: ") + ", ".join(problems))
 
 
+def failure_message(exc):
+    if lang() == "ja":
+        text = ("🛑 検査中にエラーが起きたため、送信を止めました（PII Guard）\n\n  {}: {}\n\n"
+                "送り直しても止まるときは、Claude Code なら /plugin、Codex なら /hooks で PII Guard を無効にすると送れます")
+    else:
+        text = ("🛑 Not sent: PII Guard failed while screening this prompt\n\n  {}: {}\n\n"
+                "If this keeps happening, turn PII Guard off in /plugin (Claude Code) or /hooks (Codex).")
+    return text.format(exc.__class__.__name__, exc)
+
+
 def warn_message(warning):
     names = sorted(set(label(r) for _, _, r in warning))
     if lang() == "ja":
@@ -2708,13 +2718,18 @@ def warn_message(warning):
 
 # -------------------------------------------------------------------- main
 
+# サブエージェントや裏で動かしたコマンドが終わると、Claude Code はその報告も利用者の入力と同じ形で渡してくる。
+# 止めても漏えいは防げず（書いたのは AI 自身）、報告が届かなくなって作業が止まるだけなので、検査しない。
+REPORT = re.compile(r"\A\s*<task-notification>.*</task-notification>", re.S)
+
+
 def run_hook():
     raw = sys.stdin.read()
     try:
         payload = json.loads(raw) if raw.strip() else {}
     except ValueError:
         payload = {}
-    text = payload.get("prompt_text") or payload.get("prompt") or ""
+    text = REPORT.sub("", payload.get("prompt_text") or payload.get("prompt") or "")
     if not text.strip():
         return 0
     text = text.encode("utf-8", "replace").decode("utf-8")  # 壊れた絵文字（片割れのサロゲート）は保存できない
@@ -2753,7 +2768,7 @@ def run_hook():
     except Exception as exc:  # 案内文を作れなくても、送信は必ず止める
         message = "🛑 PII Guard: {} ({})".format(
             ", ".join(sorted(set(label(r) for _, _, r in blocking))), exc.__class__.__name__)
-    print(json.dumps({"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "blockReason": message}}))
+    # 標準出力には何も書かない。JSON を書くと、Claude Code 2.1.76〜2.1.78 は終了コードを見ずに通してしまう。
     sys.stderr.write(message + "\n")
     return 2
 
@@ -2930,6 +2945,8 @@ def main(argv):
 if __name__ == "__main__":
     try:
         sys.exit(main(sys.argv[1:]))
-    except Exception as exc:  # never break the user's workflow (fail-open)
-        sys.stderr.write("PII Guard internal error: {}\n".format(exc))
-        sys.exit(1)
+    except Exception as exc:
+        # フックとして動いているときは 2 で終わる。1 だと、検査していない本文がそのまま送られることがある。
+        hook = not sys.argv[1:]
+        sys.stderr.write((failure_message(exc) if hook else "PII Guard internal error: {}".format(exc)) + "\n")
+        sys.exit(2 if hook else 1)

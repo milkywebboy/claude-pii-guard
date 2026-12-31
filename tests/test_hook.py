@@ -19,6 +19,13 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SCRIPT = os.path.join(ROOT, "scripts", "pii_guard.py")
 LAUNCHER = os.path.join(ROOT, "scripts", "run.sh")
 PHONE = "連絡先は 090-1234-5678 です"
+# サブエージェントの報告。Claude Code 2.1.358 がフックに渡した形
+REPORT = """<task-notification>
+<task-id>a76579046eb2dd7b8</task-id>
+<status>completed</status>
+<summary>Agent "変更者を調べる" finished</summary>
+<result>変更者は 高橋 恵介 様、連絡先は 090-1234-5678 です。</result>
+</task-notification>"""
 
 # 本物の xclip と同じく、標準入力を読んだあとも裏に残り、標準出力を開いたままにする
 FAKE_CLIPBOARD = '#!/bin/sh\ncat > "$HOME/clipboard.txt"\n(sleep 20) &\n'
@@ -65,8 +72,8 @@ class HookTest(Case):
         self.assertEqual(self.prompt("このテストが落ちる理由を調べて"), (0, "", ""))
 
     def test_block(self):
-        code, _, err = self.prompt(PHONE)
-        self.assertEqual(code, 2)
+        code, out, err = self.prompt(PHONE)
+        self.assertEqual((code, out), (2, ""))  # 標準出力に JSON を書くと、Claude Code 2.1.76〜2.1.78 は止めない
         self.assertIn("電話番号", err)
         self.assertNotIn("1234-5678", err)
         self.assertEqual(self.read("clipboard.txt"), "連絡先は [電話番号を削除] です")
@@ -87,7 +94,27 @@ class HookTest(Case):
         self.prompt('\n<pasted_content id="1a2b">\n' + PHONE + '\n</pasted_content id="1a2b">')
         self.assertEqual(self.read("clipboard.txt"), "連絡先は [電話番号を削除] です")
 
+    # --- 自動で届く報告は止めない。利用者が打った文は、報告と一緒でも止める
+
+    def test_background_report_passes(self):
+        self.assertEqual(self.prompt(REPORT), (0, "", ""))
+        self.assertEqual(self.prompt(REPORT + "\n" + REPORT + "\n"), (0, "", ""))
+
+    def test_text_typed_after_a_report_is_screened(self):
+        self.assertEqual(self.prompt(REPORT + "\n" + PHONE)[0], 2)
+        self.assertEqual(self.read("clipboard.txt"), "連絡先は [電話番号を削除] です")
+
+    def test_pasted_report_is_screened(self):
+        self.assertEqual(self.prompt("この報告を要約して\n" + REPORT)[0], 2)
+
     # --- 途中で何が起きても、止めるべきものは止める
+
+    def test_error_while_screening_blocks(self):
+        self.write("broken/sitecustomize.py", "import json\ndel json.loads\n")  # 必ず途中で例外が起きる Python
+        code, _, err = self.prompt(PHONE, PYTHONPATH=os.path.join(self.home, "broken"))
+        self.assertEqual(code, 2)
+        self.assertIn("検査中にエラーが起きたため、送信を止めました", err)
+        self.assertIn("/plugin", err)
 
     def test_clipboard_tool_staying_alive_does_not_hang(self):
         started = time.time()
@@ -324,7 +351,7 @@ class PackageTest(unittest.TestCase):
         for path, variable in (("hooks.json", "CLAUDE_PLUGIN_ROOT"), ("codex.json", "PLUGIN_ROOT")):
             hook = self.load("hooks", path)["hooks"]["UserPromptSubmit"][0]["hooks"][0]
             self.assertEqual(hook["command"], 'sh "${%s}/scripts/run.sh"' % variable)
-        self.assertEqual(hook["onFailure"], "block")
+            self.assertEqual(hook["onFailure"], "block")  # 時間切れや起動の失敗でも止める
         self.assertEqual(self.load(".codex-plugin", "plugin.json")["hooks"], "./hooks/codex.json")
 
 
