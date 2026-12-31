@@ -18,6 +18,8 @@
   "hooks": "./hooks/codex.json",
   "interface": {
     "displayName": "PII Guard",
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png",
     "shortDescription": "Stops client names, personal data and credentials before a prompt is sent."
   }
 }
