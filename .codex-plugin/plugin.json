@@ -1,12 +1,12 @@
 {
-  "name": "pii-guard",
+  "name": "pii-guard-jp",
   "version": "0.4.0",
   "description": "Blocks prompts containing client names, personal data or credentials before they are sent to the model. Runs entirely on your machine.",
   "author": {
     "name": "milkywebboy",
     "url": "https://github.com/milkywebboy"
   },
-  "repository": "https://github.com/milkywebboy/claude-pii-guard",
+  "repository": "https://github.com/milkywebboy/pii-guard-jp",
   "license": "MIT",
   "keywords": [
     "security",

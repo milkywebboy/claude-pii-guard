@@ -1,6 +1,6 @@
 # PII Guard
 
-[![selftest](https://github.com/milkywebboy/claude-pii-guard/actions/workflows/test.yml/badge.svg)](https://github.com/milkywebboy/claude-pii-guard/actions/workflows/test.yml)
+[![selftest](https://github.com/milkywebboy/pii-guard-jp/actions/workflows/test.yml/badge.svg)](https://github.com/milkywebboy/pii-guard-jp/actions/workflows/test.yml)
 
 **Claude Code と Codex に送る前に、顧客情報・個人情報・認証情報をローカルで止めるプラグイン。**
 
@@ -19,7 +19,7 @@ PII Guard は `UserPromptSubmit` フックとして動き、**送信前に**プ�
   ・メールアドレス: 1件  例: k.t********.jp
 
 マスク済みの本文をクリップボードにコピーしました。入力欄に残った元の本文を消してから、貼り直してください
-元の本文の退避先: ~/.claude/plugins/data/pii-guard-milkywebboy/blocked/20260922-200812.txt
+元の本文の退避先: ~/.claude/plugins/data/pii-guard-jp-milkywebboy/blocked/20260922-200812.txt
 意図的に送る場合は、本文のどこかに #pii-ok を書いて再送してください
 ```
 
@@ -36,11 +36,11 @@ PII Guard は `UserPromptSubmit` フックとして動き、**送信前に**プ�
 ### Claude Code で使う
 
 ```bash
-claude plugin marketplace add milkywebboy/claude-pii-guard
-claude plugin install pii-guard@milkywebboy
+claude plugin marketplace add milkywebboy/pii-guard-jp
+claude plugin install pii-guard-jp@milkywebboy
 ```
 
-対話セッション内からは `/plugin marketplace add milkywebboy/claude-pii-guard` でも同じです。
+対話セッション内からは `/plugin marketplace add milkywebboy/pii-guard-jp` でも同じです。
 **インストール後、Claude Code の再起動が必要です。**
 
 効いているかの確認:
@@ -56,24 +56,22 @@ claude -p "連絡先は 090-1234-5678 です"
 
 ```bash
 claude plugin marketplace update milkywebboy
-claude plugin update pii-guard@milkywebboy
+claude plugin update pii-guard-jp@milkywebboy
 ```
 
-**以前の名前（`pii-guard@claude-pii-guard`）で入れた人へ**: そのままでも検査は動きますが、この README のコマンドとパスは新しい名前で書いています。
-**先に古いほうを外して**から、上の手順で入れ直してください。顧客名の辞書と個人の設定は残ります。
+**以前の名前（`pii-guard@claude-pii-guard`）で入れた人へ**: そのままでも検査は続き、更新も届きます。
+ただ、この README のコマンドとパスは新しい名前で書いているので、上の手順で入れてから、古いほうを外してください。
+顧客名の辞書と個人の設定は残ります。
 
 ```bash
 claude plugin marketplace remove claude-pii-guard
 ```
 
-Claude Code は、`pii-guard` という名前のプラグインを 2 つ入れると、片方しか動かしません（一覧では両方とも有効と表示されます）。
-別の作者の `pii-guard` を入れている場合も、先に外してください。
-
 ### Codex で使う
 
 ```bash
-codex plugin marketplace add milkywebboy/claude-pii-guard
-codex plugin add pii-guard@milkywebboy
+codex plugin marketplace add milkywebboy/pii-guard-jp
+codex plugin add pii-guard-jp@milkywebboy
 ```
 
 続けて `codex` を起動すると「Hooks need review」と表示されるので、**2. Trust all and continue** を選びます
@@ -191,7 +189,7 @@ python3 ~/.claude/plugins/marketplaces/milkywebboy/scripts/pii_guard.py --import
 Codex だけに入れている場合は、こちらです。
 
 ```bash
-python3 ~/.codex/plugins/cache/milkywebboy/pii-guard/*/scripts/pii_guard.py --import-clients ~/Downloads/clients.csv
+python3 ~/.codex/plugins/cache/milkywebboy/pii-guard-jp/*/scripts/pii_guard.py --import-clients ~/Downloads/clients.csv
 ```
 
 ```
@@ -233,7 +231,7 @@ extends = ":workspace"
 
 [permissions.guarded.filesystem]
 "~/.claude/pii-guard" = "deny"
-"~/.codex/plugins/data/pii-guard-milkywebboy" = "deny"
+"~/.codex/plugins/data/pii-guard-jp-milkywebboy" = "deny"
 ```
 
 Codex は、止めた本文も入力履歴（`~/.codex/history.jsonl`）に残します。残したくないときは、これも追加してください。
@@ -289,8 +287,9 @@ Claude（Team / Enterprise）と ChatGPT（Business / Enterprise）では、辞�
 
 1. このリポジトリをコピーし、辞書（`clients.txt` など）を `dictionaries/` に置く。
    `config.default.json` には `"dictionaries": ["dictionaries"]` と、自社名の `allow_names` を書く
-2. `.claude-plugin/plugin.json`、`.claude-plugin/marketplace.json`（2 か所）、`.codex-plugin/plugin.json` の `name` を、
-   すべて `pii-guard-mycompany` のような別の名前にする。公開版と同じ名前だと、公開版を入れている人には社内の辞書が効かないことがある
+2. `.claude-plugin/plugin.json`、`.claude-plugin/marketplace.json`（2 か所。以前の名前 `pii-guard` の項目は消す）、
+   `.codex-plugin/plugin.json` の `name` を、すべて `pii-guard-mycompany` のような別の名前にする。
+   公開版と同じ名前だと、公開版を入れている人には社内の辞書が効かないことがある
 3. ZIP にして、管理画面からアップロードする
    - **Claude**: [Plugins & skills](https://claude.ai/admin-settings/skills) に追加し、**Required** にする
    - **ChatGPT**: Admin console の **Plugins → Add → Upload plugin** で追加し、Installation policy を **Installed** にする

@@ -6,9 +6,16 @@
   },
   "plugins": [
     {
-      "name": "pii-guard",
+      "name": "pii-guard-jp",
       "displayName": "PII Guard",
       "description": "Blocks prompts containing client names, personal data or credentials before they reach the model.",
+      "version": "0.4.0",
+      "source": "./"
+    },
+    {
+      "name": "pii-guard",
+      "displayName": "PII Guard (old name)",
+      "description": "Old name of pii-guard-jp, listed only so that existing installs keep screening prompts. Install pii-guard-jp instead.",
       "version": "0.4.0",
       "source": "./"
     }

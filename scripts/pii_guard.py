@@ -2910,7 +2910,7 @@ def main(argv):
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(encoding="utf-8", errors="replace")
     if "--version" in argv:
-        print("pii-guard " + VERSION)
+        print("pii-guard-jp " + VERSION)
         return 0
     if "--selftest" in argv:
         return run_selftest()

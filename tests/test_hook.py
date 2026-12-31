@@ -333,18 +333,25 @@ class PackageTest(unittest.TestCase):
         # 版番号が変わらないと、更新しても利用者に届かない
         claude, codex = self.load(".claude-plugin", "plugin.json"), self.load(".codex-plugin", "plugin.json")
         shown = subprocess.run([sys.executable, SCRIPT, "--version"], stdout=subprocess.PIPE).stdout.decode().split()[-1]
-        listed = self.load(".claude-plugin", "marketplace.json")["plugins"][0]
-        self.assertEqual({claude["version"], codex["version"], listed["version"]}, {shown})
-        self.assertEqual({claude["name"], listed["name"]}, {codex["name"]})
+        listed = self.load(".claude-plugin", "marketplace.json")["plugins"]
+        self.assertEqual({claude["version"], codex["version"]} | {p["version"] for p in listed}, {shown})
+        self.assertEqual(claude["name"], codex["name"])
+        # 以前の名前の項目を消すと、その名前で入れた人の検査が、更新したあと黙って止まる
+        self.assertEqual([p["name"] for p in listed], [claude["name"], "pii-guard"])
 
-    def test_readme_uses_the_marketplace_name(self):
-        # 退避先のパスには配布元の名前が入る。README とずれると、止めた本文を AI から隠せない
+    def test_readme_uses_the_real_names(self):
+        # 退避先のパスには、プラグインと配布元の名前が入る。README とずれると、止めた本文を AI から隠せない
         market = self.load(".claude-plugin", "marketplace.json")["name"]
+        plugin = self.load(".claude-plugin", "plugin.json")
+        repository = plugin["repository"].replace("https://github.com/", "")
         with open(os.path.join(ROOT, "README.md"), encoding="utf-8") as f:
             readme = f.read()
-        for text in ("claude plugin install pii-guard@%s", "claude plugin update pii-guard@%s", "codex plugin add pii-guard@%s",
-                     "~/.claude/plugins/marketplaces/%s/", "~/.codex/plugins/cache/%s/pii-guard/", "~/.codex/plugins/data/pii-guard-%s\""):
-            self.assertIn(text % market, readme)
+        wanted = [text.format(plugin["name"], market, repository) for text in (
+            "claude plugin marketplace add {2}\n", "codex plugin marketplace add {2}\n",
+            "claude plugin install {0}@{1}\n", "claude plugin update {0}@{1}\n", "codex plugin add {0}@{1}\n",
+            "~/.claude/plugins/marketplaces/{1}/", "~/.codex/plugins/cache/{1}/{0}/",
+            "~/.claude/plugins/data/{0}-{1}/", "~/.codex/plugins/data/{0}-{1}\"")]
+        self.assertEqual([text for text in wanted if text not in readme], [])
         self.assertNotRegex(market, "^(claude|anthropic|codex|openai)-")   # 公式のものと紛らわしい名前にしない
 
     def test_hooks_stop_when_screening_cannot_run(self):
